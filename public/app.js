@@ -3,7 +3,18 @@ const iconSvg = (path) => `<svg viewBox="0 0 24 24" aria-hidden="true" focusable
 const EDIT_ICON = iconSvg('M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z');
 const DELETE_ICON = iconSvg('M3 6h18M8 6V4h8v2m3 0-.8 14H5.8L5 6m4 4v7m6-7v7');
 
+const INTRO_COLLAPSED_KEY = 'a-bloc-bike-fit-intro-collapsed';
+const SOURCE_NAMES = { garmin: 'Garmin', wahoo: 'Wahoo', hammerhead: 'Hammerhead', coros: 'COROS', strava_web: 'Strava web' };
+
 let gearCache = [];
+let mappingCache = [];
+let inspection = null;
+let selectedSensor = null;
+let pickerRequest = 0;
+const sourceStates = {};
+const activityResults = new Map();
+const processingActivities = new Set();
+let syncing = false;
 let importedSegments = [];
 let localSegments = [];
 let localSegmentsSort = { key: 'name', direction: 1 };
@@ -21,6 +32,14 @@ async function init() {
   document.querySelectorAll('[data-tab]').forEach(tab => {
     tab.onclick = () => switchTab(tab.dataset.tab);
   });
+  // segment-counts.js loads the subscription; listen before it can report.
+  document.addEventListener('abloc:subscription', onSubscriptionChange);
+  document.addEventListener('click', ev => {
+    if (!ev.target.closest('[data-open-config]')) return;
+    ev.preventDefault();
+    switchTab('configurationPanel');
+  });
+  initIntro();
   $('#garminForm').onsubmit = onSaveGarmin;
   $('#garminTest').onclick = onTestGarmin;
   updateGarminPauseWarning(garminLoginDisabledUntil);
@@ -49,14 +68,18 @@ async function init() {
   updateGarminPauseWarning(garminLoginDisabledUntil);
   renderSignedInUser(me.athlete);
 
-  await Promise.all([loadGear(), loadMappings(), loadSettings(), loadGearWebhook()]);
-
-  $('#inspectFile').onchange = onInspect;
-  $('#fetchOriginalActivities').onclick = onFetchOriginalActivities;
-  $('#mappingForm').onsubmit = onSaveMapping;
-  $('#refreshActivities').onclick = () => loadActivities(true);
-  $('#loadMoreActivities').onclick = () => loadActivities();
-  $('#syncForm').onsubmit = onSync;
+  $('#automationStatus').classList.remove('hidden');
+  // Bind before loading: an unbound form would submit natively and reload the page.
+  bindBikeFit();
+  await Promise.all([
+    loadGear(),
+    loadMappings(),
+    loadGearWebhook(),
+    loadSettings().catch(e => {
+      console.error('Failed to load source settings:', e);
+      setAutomationStatus('Source', 'err', 'Could not check', e.message);
+    }),
+  ]);
   $('#gearWebhookEnabled').onchange = onToggleGearWebhook;
   if (requestedPanel && requestedPanel.classList.contains('tab-panel')) {
     switchTab(requestedPanel.id);
@@ -93,6 +116,30 @@ async function init() {
     };
   });
   await loadActivities(true);
+}
+
+function bindBikeFit() {
+  $('#addMapping').onclick = openMappingPanel;
+  $('#closeMappingPanel').onclick = closeMappingPanel;
+  document.querySelectorAll('[data-mapping-source]').forEach(button => {
+    button.onclick = () => chooseMappingSource(button.dataset.mappingSource);
+  });
+  $('#inspectFile').onchange = onInspect;
+  $('#changeOriginalActivity').onclick = changeOriginalActivity;
+  $('#mappingForm').onsubmit = onSaveMapping;
+  $('#refreshActivities').onclick = refreshActivities;
+  $('#loadMoreActivities').onclick = () => loadActivities();
+
+  const form = $('#syncForm');
+  const showOptions = show => {
+    $('#syncOptions').classList.toggle('hidden', !show);
+    $('#syncOptionsToggle').setAttribute('aria-expanded', String(show));
+  };
+  $('#syncOptionsToggle').onclick = () => showOptions($('#syncOptions').classList.contains('hidden'));
+  // The browser can't point at an invalid field while Options is collapsed.
+  form.elements.limit.oninvalid = () => showOptions(true);
+  form.oninput = updateActivityControls;
+  form.onsubmit = onSync;
 }
 
 function renderSignedInUser(athlete) {
@@ -396,8 +443,10 @@ async function loadGearWebhook() {
   try {
     const state = await api('/api/gear-webhook');
     $('#gearWebhookEnabled').checked = !!state.enabled;
+    setAutomationStatus('Updates', state.enabled ? 'ok' : 'warn', state.enabled ? 'On' : 'Off');
     status.textContent = '';
   } catch (e) {
+    setAutomationStatus('Updates', 'err', 'Could not check', e.message);
     status.textContent = e.message;
     status.className = 'status-error';
   }
@@ -416,6 +465,7 @@ async function onToggleGearWebhook() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ enabled }),
     });
+    setAutomationStatus('Updates', enabled ? 'ok' : 'warn', enabled ? 'On' : 'Off');
     status.textContent = 'Saved.';
     status.className = 'status-ok';
   } catch (e) {
@@ -425,6 +475,47 @@ async function onToggleGearWebhook() {
   } finally {
     toggle.disabled = false;
   }
+}
+
+function setAutomationStatus(name, state, text, detail = '') {
+  $(`#automation${name}Light`).className = `status-light light-${state}`;
+  const label = $(`#automation${name}Text`);
+  label.textContent = text;
+  label.title = detail;
+}
+
+function renderFileSourceStatus() {
+  const configured = Object.entries(sourceStates).filter(([, source]) => source.configured);
+  if (!configured.length) return setAutomationStatus('Source', 'warn', 'Not set up');
+  const working = configured.filter(([, source]) => source.state === 'ok').length;
+  const failing = configured.filter(([, source]) => source.state === 'err').length;
+  const state = working && !failing ? 'ok' : failing === configured.length ? 'err' : 'warn';
+  const text = configured.map(([provider, source]) => (source.state === 'ok'
+    ? SOURCE_NAMES[provider]
+    : `${SOURCE_NAMES[provider]} (${source.label.toLowerCase()})`)).join(', ');
+  setAutomationStatus('Source', state, text);
+}
+
+function onSubscriptionChange({ detail }) {
+  if (detail.error) setAutomationStatus('Webhook', 'err', 'Could not check', detail.error);
+  else if (detail.active) setAutomationStatus('Webhook', 'ok', 'Subscribed');
+  else setAutomationStatus('Webhook', 'warn', 'Not subscribed');
+}
+
+function initIntro() {
+  const intro = $('#bikeFitIntro');
+  try {
+    intro.open = localStorage.getItem(INTRO_COLLAPSED_KEY) !== '1';
+  } catch (e) {
+    console.warn('Unable to read the saved intro state:', e);
+  }
+  intro.ontoggle = () => {
+    try {
+      localStorage.setItem(INTRO_COLLAPSED_KEY, intro.open ? '0' : '1');
+    } catch (e) {
+      console.warn('Unable to save the intro state:', e);
+    }
+  };
 }
 
 function timeAgo(epochSeconds) {
@@ -442,6 +533,9 @@ async function loadSettings() {
     $(`#${provider}Status`).textContent = describeCredentials(s[provider]);
     setSourceLight(provider, s[provider]);
   }
+  const web = s.strava_web;
+  sourceStates.strava_web = { configured: web.hasCookie || (web.hasUsername && web.hasPassword), state: 'ok' };
+  renderFileSourceStatus();
   showWahooRedirectResult();
 }
 
@@ -455,6 +549,8 @@ function setSourceLight(provider, s) {
   const [state, label] = !configured ? ['warn', 'Not set up']
     : s.testFailed ? ['err', 'Cannot connect']
       : verified ? ['ok', 'Connected'] : ['warn', 'Not verified yet'];
+  sourceStates[provider] = { configured, state, label };
+  renderFileSourceStatus();
   const light = $(`#${provider}Light`);
   light.className = `status-light light-${state}`;
   light.title = label;
@@ -673,16 +769,39 @@ async function onTestGarmin() {
   }
 }
 
-async function loadActivities(reset = false) {
-  const tbody = document.querySelector('#activitiesTable tbody');
-  const refreshButton = $('#refreshActivities');
-  const loadMoreButton = $('#loadMoreActivities');
-  if (activitiesLoading) return;
+function updateActivityControls() {
+  const form = $('#syncForm');
+  const preview = form.elements.dryRun.checked;
+  const busy = syncing || activitiesLoading || processingActivities.size > 0;
+  const syncButton = $('#syncButton');
+  syncButton.disabled = busy;
+  syncButton.textContent = syncing
+    ? (preview ? 'Previewing…' : 'Syncing…')
+    : `${preview ? 'Preview' : 'Sync'} latest ${form.elements.limit.value || '…'}`;
+  form.elements.limit.disabled = syncing;
+  form.elements.dryRun.disabled = syncing;
+  $('#refreshActivities').disabled = busy;
+  $('#loadMoreActivities').disabled = syncing || activitiesLoading;
+  document.querySelectorAll('#activitiesTable [data-process]').forEach(button => {
+    const working = processingActivities.has(button.dataset.process);
+    button.disabled = syncing || working;
+    button.textContent = working ? 'Working…' : preview ? 'Preview' : 'Set bike';
+  });
+}
 
+function refreshActivities() {
+  activityResults.clear();
+  $('#syncStatus').textContent = '';
+  return loadActivities(true);
+}
+
+async function loadActivities(reset = false) {
+  if (activitiesLoading) return;
+  const tbody = $('#activitiesTable tbody');
+  const loadMoreButton = $('#loadMoreActivities');
   const page = reset ? 1 : activityPage + 1;
   activitiesLoading = true;
-  refreshButton.disabled = true;
-  loadMoreButton.disabled = true;
+  updateActivityControls();
   if (reset) {
     activityPage = 0;
     loadMoreButton.classList.add('hidden');
@@ -694,46 +813,47 @@ async function loadActivities(reset = false) {
   try {
     const { activities } = await api(`/api/activities?page=${page}`);
     if (reset) tbody.replaceChildren();
-    const rows = activities.map(a => {
+    // A new upload shifts Strava's pages, so the next page can repeat a row.
+    const added = activities.filter(a => !activityRow(a.id));
+    const rows = added.map(a => {
       const start = new Date(a.start_date);
       const type = a.sport_type || a.type || '';
       return `
-      <tr>
+      <tr data-activity-id="${a.id}">
         <td class="nowrap"><div>${start.toLocaleDateString()}</div><div class="muted">${start.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</div></td>
-        <td><a href="https://www.strava.com/activities/${a.id}" target="_blank">${escapeHtml(a.name)}</a>${type ? `<div class="muted">${escapeHtml(type)}</div>` : ''}</td>
-        <td>${a.gear_id ? escapeHtml(gearName(a.gear_id)) : '<span class="muted">none</span>'}</td>
-        <td class="table-actions"><button class="btn btn-sm" data-process="${a.id}">Tag</button> <button class="btn btn-sm" data-process="${a.id}" data-force="1">Re-tag</button></td>
+        <td><a href="https://www.strava.com/activities/${a.id}" target="_blank" rel="noreferrer">${escapeHtml(a.name)}</a>${type ? `<div class="muted">${escapeHtml(type)}</div>` : ''}<div class="activity-result" aria-live="polite"></div></td>
+        <td class="activity-gear">${a.gear_id ? escapeHtml(gearName(a.gear_id)) : '<span class="muted">none</span>'}</td>
+        <td class="table-actions"><button class="btn btn-sm" type="button" data-process="${a.id}">Set bike</button></td>
       </tr>
     `;
     }).join('');
-    if (rows) tbody.insertAdjacentHTML('beforeend', rows);
-    else {
-      const row = tbody.insertRow();
-      const cell = row.insertCell();
+    tbody.insertAdjacentHTML('beforeend', rows);
+    if (!activities.length) {
+      const cell = tbody.insertRow().insertCell();
       cell.colSpan = 4;
       cell.className = 'muted';
       cell.textContent = reset ? 'No recent activities.' : 'No more recent activities.';
+    } else {
+      activityPage = page;
     }
-    if (activities.length) activityPage = page;
     loadMoreButton.classList.toggle('hidden', activities.length < 10);
-    tbody.querySelectorAll('button[data-process]').forEach(b => {
-      b.onclick = () => onProcessActivity(b.dataset.process, !!b.dataset.force, b);
+    added.forEach(a => showActivityResult(a.id));
+    tbody.querySelectorAll('button[data-process]').forEach(button => {
+      button.onclick = () => onProcessActivity(button.dataset.process);
     });
   } catch (e) {
-    if (reset) tbody.innerHTML = `<tr><td colspan="4" class="status-error">${escapeHtml(e.message)}</td></tr>`;
-    else {
-      const row = tbody.insertRow();
-      row.dataset.activityLoadError = 'true';
-      const cell = row.insertCell();
-      cell.colSpan = 4;
-      cell.className = 'status-error';
-      cell.textContent = e.message;
-    }
+    if (reset) tbody.replaceChildren();
+    const row = tbody.insertRow();
+    row.dataset.activityLoadError = 'true';
+    const cell = row.insertCell();
+    cell.colSpan = 4;
+    cell.className = 'status-error';
+    cell.textContent = e.message;
+    loadMoreButton.classList.toggle('hidden', reset);
   } finally {
     activitiesLoading = false;
-    refreshButton.disabled = false;
-    loadMoreButton.disabled = false;
-    loadMoreButton.textContent = 'Load More';
+    loadMoreButton.textContent = 'Load more';
+    updateActivityControls();
   }
 }
 
@@ -742,93 +862,170 @@ function gearName(id) {
   return g ? g.name : id;
 }
 
-async function onProcessActivity(id, force, btn) {
-  const orig = btn.textContent;
-  btn.disabled = true; btn.textContent = '…';
+function activityRow(id) {
+  return $(`#activitiesTable tr[data-activity-id="${id}"]`);
+}
+
+function describeResult({ status, matched, source, message }) {
+  const bike = matched ? matched.gear_name || gearName(matched.gear_id) : '';
+  const via = source ? ` via ${SOURCE_NAMES[source] || source}` : '';
+  switch (status) {
+    case 'ok': return { tone: 'ok', text: `✓ Set to ${bike}${via}` };
+    case 'dry_run': return { tone: 'preview', text: `→ Would set to ${bike}${via}` };
+    case 'no_mapping': return { tone: 'warn', text: '! No mapped sensor found, bike unchanged' };
+    case 'no_fit': return { tone: 'warn', text: '! No FIT file found, bike unchanged', detail: message };
+    case 'parse_error': return { tone: 'error', text: '! Could not read the FIT file, bike unchanged', detail: message };
+    default: return { tone: 'error', text: '! Could not process this activity', detail: message };
+  }
+}
+
+function showActivityResult(id) {
+  const result = activityResults.get(String(id));
+  const row = activityRow(id);
+  if (!result || !row) return;
+  const { tone, text, detail } = describeResult(result);
+  row.querySelector('.activity-result').innerHTML = `<div class="result-${tone}">${escapeHtml(text)}</div>${
+    detail ? `<div class="muted result-detail">${escapeHtml(detail)}</div>` : ''}`;
+  // Remembered separately, as a later preview must not undo what an earlier sync set.
+  if (result.setTo) row.querySelector('.activity-gear').textContent = result.setTo;
+}
+
+function recordActivityResult(id, result) {
+  const setTo = result.status === 'ok'
+    ? result.matched.gear_name || gearName(result.matched.gear_id)
+    : activityResults.get(String(id))?.setTo;
+  activityResults.set(String(id), { ...result, setTo });
+  showActivityResult(id);
+}
+
+async function onProcessActivity(id) {
+  const dryRun = $('#syncForm').elements.dryRun.checked;
+  processingActivities.add(id);
+  updateActivityControls();
+  let result;
   try {
-    const r = await api(`/api/activities/${id}/process`, {
+    result = await api(`/api/activities/${id}/process`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ force }),
+      body: JSON.stringify({ dryRun }),
     });
-    btn.textContent = r.status === 'ok' ? '✓' : r.status;
-    btn.title = r.message || '';
   } catch (e) {
-    btn.textContent = 'err';
-    btn.title = e.message;
-    btn.disabled = false;
+    result = { status: 'error', message: e.message };
   }
-  setTimeout(() => { btn.disabled = false; btn.textContent = orig; }, 4000);
+  processingActivities.delete(id);
+  recordActivityResult(id, result);
+  updateActivityControls();
 }
 
 async function onSync(ev) {
   ev.preventDefault();
-  const fd = new FormData(ev.target);
-  const out = $('#syncResults');
-  out.innerHTML = '<p class="muted">Working…</p>';
+  const { limit, dryRun } = ev.currentTarget.elements;
+  const options = { limit: Number(limit.value), dryRun: dryRun.checked };
+  const status = $('#syncStatus');
+  syncing = true;
+  updateActivityControls();
+  status.className = 'card-status muted';
+  status.textContent = `Checking the FIT files for your latest ${options.limit} activities. This can take a few minutes…`;
   try {
-    const r = await api('/api/sync', {
+    const { results } = await api('/api/sync', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        limit: parseInt(fd.get('limit') || '10', 10),
-        dryRun: fd.get('dryRun') === 'on',
-        force: fd.get('force') === 'on',
-      }),
+      body: JSON.stringify(options),
     });
-    out.innerHTML = renderSyncResults(r.results);
+    results.forEach(result => recordActivityResult(result.activityId, result));
+    await showSyncedActivities(results);
+    status.textContent = summarizeSync(results, options.dryRun);
   } catch (e) {
-    out.innerHTML = `<p class="status-error">${escapeHtml(e.message)}</p>`;
+    status.textContent = `Sync failed: ${e.message}`;
+    status.className = 'card-status status-error';
+  } finally {
+    syncing = false;
+    updateActivityControls();
   }
 }
 
-function renderSyncResults(results) {
-  if (!results.length) return '<p class="muted">No activities.</p>';
-  const rows = results.map(r => `
-    <tr>
-      <td><a href="https://www.strava.com/activities/${r.activityId}" target="_blank">${escapeHtml(r.activityName || r.activityId)}</a></td>
-      <td>${escapeHtml(r.source || '')}</td>
-      <td>${escapeHtml((r.matched && r.matched.gear_name) || '')}</td>
-      <td class="status-${r.status}">${r.status}</td>
-      <td class="muted">${escapeHtml(r.message || '')}</td>
-    </tr>
-  `).join('');
-  return `<table><thead><tr><th>Activity</th><th>Source</th><th>Gear</th><th>Status</th><th>Detail</th></tr></thead><tbody>${rows}</tbody></table>`;
+// Sync handles up to 30 activities and the list pages by 10, so load until every result has a row.
+async function showSyncedActivities(results) {
+  const missing = () => results.some(result => !activityRow(result.activityId));
+  if (!missing()) return;
+  await loadActivities(true);
+  while (missing() && activityPage) {
+    const previousPage = activityPage;
+    await loadActivities();
+    if (activityPage === previousPage) break;
+  }
+}
+
+function summarizeSync(results, dryRun) {
+  if (!results.length) return 'No activities to sync.';
+  const count = (...statuses) => results.filter(result => statuses.includes(result.status)).length;
+  const parts = [
+    [count('ok'), 'set'],
+    [count('dry_run'), 'would be set'],
+    [count('no_mapping'), 'without a mapped sensor'],
+    [count('no_fit'), 'without a FIT file'],
+    [count('parse_error', 'error'), 'failed'],
+  ].filter(([total]) => total).map(([total, label]) => `${total} ${label}`);
+  return `${dryRun ? 'Preview finished, nothing changed' : 'Sync finished'}: ${parts.join(', ')}.`;
 }
 
 async function loadGear() {
+  const error = $('#gearLoadError');
   try {
     const { gear } = await api('/api/gear');
     gearCache = gear;
-    const sel = document.querySelector('select[name="gear_id"]');
-    sel.innerHTML = '<option value="">Select gear…</option>' + gear.map(g =>
-      `<option value="${g.id}">${escapeHtml(g.name || g.id)} (${g.type})</option>`
+    $('#mappingForm [name="gear_id"]').innerHTML = '<option value="">Select bike…</option>' + gear.map(g =>
+      `<option value="${escapeHtml(g.id)}">${escapeHtml(g.name || g.id)} (${escapeHtml(g.type)})</option>`
     ).join('');
+    error.classList.add('hidden');
   } catch (e) {
-    console.error(e);
+    error.textContent = `Could not load your bikes from Strava: ${e.message}`;
+    error.classList.remove('hidden');
   }
 }
 
+function setMappingsStatus(message, className = 'muted') {
+  const status = $('#mappingsStatus');
+  status.textContent = message;
+  status.className = `card-status ${className}`;
+}
+
 async function loadMappings() {
-  const { mappings } = await api('/api/mappings');
-  const tbody = document.querySelector('#mappingsTable tbody');
-  tbody.innerHTML = mappings.map(m => `
+  const tbody = $('#mappingsTable tbody');
+  try {
+    mappingCache = (await api('/api/mappings')).mappings;
+  } catch (e) {
+    tbody.innerHTML = `<tr><td colspan="4" class="status-error">Could not load mappings: ${escapeHtml(e.message)}</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = mappingCache.map(m => `
     <tr>
       <td><div><code>${escapeHtml(m.sensor_key)}</code></div><div class="muted">${escapeHtml(m.sensor_label || '')}</div></td>
       <td>${escapeHtml(m.gear_name || m.gear_id)}</td>
       <td>${m.priority}</td>
       <td><button class="btn btn-icon" type="button" data-edit-id="${m.id}" aria-label="Edit mapping ${escapeHtml(m.sensor_key)}" title="Edit">${EDIT_ICON}</button> <button class="btn danger btn-icon" type="button" data-id="${m.id}" aria-label="Delete mapping ${escapeHtml(m.sensor_key)}" title="Delete">${DELETE_ICON}</button></td>
     </tr>
-  `).join('') || '<tr><td colspan="4" class="muted">No mappings yet.</td></tr>';
+  `).join('') || '<tr><td colspan="4" class="muted">No mappings yet. Select Add mapping to link a sensor to a bike.</td></tr>';
   tbody.querySelectorAll('button[data-edit-id]').forEach(button => {
-    button.onclick = () => editMapping(button.closest('tr'), mappings.find(m => String(m.id) === button.dataset.editId));
+    button.onclick = () => editMapping(button.closest('tr'), mappingCache.find(m => String(m.id) === button.dataset.editId));
   });
-  tbody.querySelectorAll('button[data-id]').forEach(b => {
-    b.onclick = async () => {
-      await api(`/api/mappings/${b.dataset.id}`, { method: 'DELETE' });
-      loadMappings();
-    };
+  tbody.querySelectorAll('button[data-id]').forEach(button => {
+    button.onclick = () => onDeleteMapping(mappingCache.find(m => String(m.id) === button.dataset.id), button);
   });
+  renderSensors();
+}
+
+async function onDeleteMapping(mapping, button) {
+  if (!confirm(`Delete this mapping?\n\n${mapping.sensor_key} → ${mapping.gear_name || mapping.gear_id}`)) return;
+  button.disabled = true;
+  try {
+    await api(`/api/mappings/${mapping.id}`, { method: 'DELETE' });
+    setMappingsStatus(`Deleted the mapping for ${mapping.sensor_key}.`);
+    await loadMappings();
+  } catch (e) {
+    setMappingsStatus(`Could not delete the mapping: ${e.message}`, 'status-error');
+    button.disabled = false;
+  }
 }
 
 function editMapping(row, mapping) {
@@ -872,32 +1069,99 @@ function editMapping(row, mapping) {
   row.querySelector('[name="edit_label"]').focus();
 }
 
+function openMappingPanel() {
+  resetMappingPanel();
+  setMappingsStatus('');
+  $('#mappingPanel').classList.remove('hidden');
+  $('#addMapping').classList.add('hidden');
+  $('#addMapping').setAttribute('aria-expanded', 'true');
+  $('#mappingPanel [data-mapping-source]').focus();
+}
+
+function closeMappingPanel() {
+  resetMappingPanel();
+  $('#mappingPanel').classList.add('hidden');
+  $('#addMapping').classList.remove('hidden');
+  $('#addMapping').setAttribute('aria-expanded', 'false');
+  $('#addMapping').focus();
+}
+
+function resetMappingPanel() {
+  document.querySelectorAll('[data-mapping-source]').forEach(button => button.setAttribute('aria-pressed', 'false'));
+  for (const selector of ['#pickRecent', '#pickUpload', '#originalSelected']) $(selector).classList.add('hidden');
+  $('#originalActivities').replaceChildren();
+  $('#originalActivities').classList.remove('hidden');
+  $('#inspectFile').value = '';
+  clearInspection();
+}
+
+// Also invalidates any request still in flight, so its response is ignored.
+function clearInspection() {
+  pickerRequest += 1;
+  inspection = null;
+  selectedSensor = null;
+  parkMappingForm();
+  $('#inspectResult').replaceChildren();
+  return pickerRequest;
+}
+
+// The one mapping form moves under the selected sensor, so park it before replacing that markup.
+function parkMappingForm() {
+  const form = $('#mappingForm');
+  form.classList.add('hidden');
+  $('#mappingFormHome').append(form);
+}
+
+function chooseMappingSource(source) {
+  resetMappingPanel();
+  $(`[data-mapping-source="${source}"]`).setAttribute('aria-pressed', 'true');
+  if (source === 'recent') {
+    $('#pickRecent').classList.remove('hidden');
+    onFetchOriginalActivities();
+  } else if (source === 'upload') {
+    $('#pickUpload').classList.remove('hidden');
+    $('#inspectFile').focus();
+  } else {
+    const form = $('#mappingForm');
+    form.reset();
+    form.classList.remove('hidden', 'picked');
+    form.elements.sensor_key.focus();
+  }
+}
+
 async function onInspect(ev) {
-  const file = ev.target.files[0];
+  const input = ev.target;
+  const file = input.files[0];
   if (!file) return;
   const fd = new FormData();
   fd.append('fit', file);
-  $('#inspectResult').innerHTML = '<p class="muted">Parsing…</p>';
+  await inspectFit('Parsing…', () => api('/api/fit/inspect', { method: 'POST', body: fd }));
+}
+
+async function inspectFit(message, request) {
+  const token = clearInspection();
+  $('#inspectResult').innerHTML = `<p class="muted">${message}</p>`;
   try {
-    const r = await api('/api/fit/inspect', { method: 'POST', body: fd });
-    renderInspect(r);
+    const result = await request();
+    if (token !== pickerRequest) return;
+    inspection = result;
+    renderSensors();
   } catch (e) {
+    if (token !== pickerRequest) return;
     $('#inspectResult').innerHTML = `<p class="status-error">${escapeHtml(e.message)}</p>`;
+    $('#inspectFile').value = '';
   }
 }
 
 async function onFetchOriginalActivities() {
-  const button = $('#fetchOriginalActivities');
+  const token = pickerRequest;
   const out = $('#originalActivities');
-  button.disabled = true;
-  out.innerHTML = '<p class="muted">Fetching recent activities…</p>';
+  out.innerHTML = '<p class="muted">Fetching recent rides…</p>';
   try {
-    const r = await api('/api/originals/recent');
-    renderOriginalActivities(r);
+    const result = await api('/api/originals/recent');
+    if (token === pickerRequest) renderOriginalActivities(result);
   } catch (e) {
-    out.innerHTML = `<p class="status-error">${escapeHtml(e.message)}</p>`;
-  } finally {
-    button.disabled = false;
+    if (token === pickerRequest) out.innerHTML = `<p class="status-error">${escapeHtml(e.message)}</p>`;
   }
 }
 
@@ -906,91 +1170,148 @@ function renderOriginalActivities({ connected, activities, errors }) {
   if (!connected.length) {
     out.innerHTML = `<p class="status-error">An original activity file connection (Garmin, Wahoo, COROS or Hammerhead) is required.
       See the <a href="#configurationPanel" data-open-config>Configure</a> page to set one up.</p>`;
-    out.querySelector('[data-open-config]').onclick = ev => {
-      ev.preventDefault();
-      switchTab('configurationPanel');
-    };
     return;
   }
   const errorText = (errors || []).map(e =>
     `<p class="status-error">${escapeHtml(e.sourceLabel)}: ${escapeHtml(e.message)}</p>`
   ).join('');
-  const rows = activities.map(a => `
+  const rows = activities.map((a, index) => `
     <tr>
       <td>${a.startTime ? escapeHtml(new Date(a.startTime).toLocaleString()) : '<span class="muted">unknown</span>'}</td>
-      <td>${escapeHtml(a.name || '(unnamed)')}${a.sport ? `<div class="muted">${escapeHtml(a.sport)}</div>` : ''}</td>
-      <td>${escapeHtml(a.sourceLabel)}</td>
-      <td><button class="btn" type="button" data-original-source="${escapeHtml(a.source)}" data-original-id="${escapeHtml(a.id)}">Inspect</button></td>
+      <td>${escapeHtml(a.name || '(unnamed)')}<div class="muted">${escapeHtml([a.sport, a.sourceLabel].filter(Boolean).join(' · '))}</div></td>
+      <td class="table-actions"><button class="btn btn-sm" type="button" data-original-index="${index}">Choose</button></td>
     </tr>
   `).join('');
   const table = rows
-    ? `<table><thead><tr><th>When</th><th>Name</th><th>Source</th><th></th></tr></thead><tbody>${rows}</tbody></table>`
+    ? `<table class="compact-table"><thead><tr><th>When</th><th>Ride</th><th></th></tr></thead><tbody>${rows}</tbody></table>`
     : (errorText ? '' : '<p class="muted">No recent activities found.</p>');
   out.innerHTML = errorText + table;
-  out.querySelectorAll('button[data-original-id]').forEach(b => {
-    b.onclick = () => onInspectOriginalActivity(b.dataset.originalSource, b.dataset.originalId, b);
+  out.querySelectorAll('[data-original-index]').forEach(button => {
+    button.onclick = () => onInspectOriginalActivity(activities[button.dataset.originalIndex]);
   });
 }
 
-async function onInspectOriginalActivity(source, id, button) {
-  button.disabled = true;
-  $('#inspectResult').innerHTML = '<p class="muted">Downloading and parsing…</p>';
-  try {
-    const r = await api(`/api/originals/${encodeURIComponent(source)}/${encodeURIComponent(id)}/inspect`, { method: 'POST' });
-    renderInspect(r);
-  } catch (e) {
-    $('#inspectResult').innerHTML = `<p class="status-error">${escapeHtml(e.message)}</p>`;
-  } finally {
-    button.disabled = false;
-  }
+async function onInspectOriginalActivity(activity) {
+  $('#originalActivities').classList.add('hidden');
+  $('#originalSelected').classList.remove('hidden');
+  $('#originalSelectedName').textContent = [
+    activity.name || '(unnamed)',
+    activity.startTime && new Date(activity.startTime).toLocaleDateString(),
+    activity.sourceLabel,
+  ].filter(Boolean).join(' · ');
+  $('#changeOriginalActivity').focus();
+  await inspectFit('Downloading and parsing…', () => api(
+    `/api/originals/${encodeURIComponent(activity.source)}/${encodeURIComponent(activity.id)}/inspect`,
+    { method: 'POST' }
+  ));
 }
 
-function renderInspect(r) {
-  const meta = `
-    <p class="muted">
-      Start: <strong>${r.startTime ? new Date(r.startTime).toLocaleString() : 'unknown'}</strong> ·
-      Sport: <strong>${escapeHtml(r.sport || 'unknown')}</strong>
-    </p>`;
-  const sensors = (r.sensors || []).map(s => `
-    <div class="sensor-row">
+function changeOriginalActivity() {
+  clearInspection();
+  $('#originalSelected').classList.add('hidden');
+  $('#originalActivities').classList.remove('hidden');
+  $('#originalActivities button')?.focus();
+}
+
+function renderSensors() {
+  if (!inspection) return;
+  parkMappingForm();
+  const out = $('#inspectResult');
+  const sensors = inspection.sensors || [];
+  const options = sensors.map((sensor, index) => {
+    const mapping = mappingCache.find(m => m.sensor_key === sensor.key);
+    return `
       <div>
-        <div><code>${escapeHtml(s.key)}</code></div>
-        <div class="muted">${escapeHtml(s.label || '')}</div>
-      </div>
-      <button class="btn" data-key="${escapeHtml(s.key)}" data-label="${escapeHtml(s.label || '')}">Use this ↓</button>
-    </div>
-  `).join('') || '<p class="muted">No sensor/device entries found in this file.</p>';
-  $('#inspectResult').innerHTML = meta + sensors;
-  $('#inspectResult').querySelectorAll('button[data-key]').forEach(b => {
-    b.onclick = () => {
-      document.querySelector('input[name="sensor_key"]').value = b.dataset.key;
-      document.querySelector('input[name="sensor_label"]').value = b.dataset.label;
-      document.querySelector('select[name="gear_id"]').focus();
-    };
+        <button class="sensor-row" type="button" data-sensor-index="${index}" aria-pressed="${sensor.key === selectedSensor}">
+          <span class="sensor-name"><code>${escapeHtml(sensor.key)}</code><span class="muted">${escapeHtml(sensor.label || '')}</span></span>
+          ${mapping ? `<span class="status-ok">✓ Mapped to ${escapeHtml(mapping.gear_name || mapping.gear_id)}</span>` : ''}
+        </button>
+      </div>`;
+  }).join('');
+  out.innerHTML = `
+    <p class="muted mapping-step">
+      Start: <strong>${inspection.startTime ? escapeHtml(new Date(inspection.startTime).toLocaleString()) : 'unknown'}</strong> ·
+      Sport: <strong>${escapeHtml(inspection.sport || 'unknown')}</strong>${sensors.length ? ' · Select a sensor to map.' : ''}
+    </p>${options || '<p class="muted">No sensor/device entries found in this file.</p>'}`;
+  out.querySelectorAll('[data-sensor-index]').forEach(button => {
+    const sensor = sensors[button.dataset.sensorIndex];
+    button.onclick = () => selectSensor(sensor, button);
+    if (sensor.key === selectedSensor) showMappingFormUnder(button);
   });
+}
+
+function showMappingFormUnder(button) {
+  const form = $('#mappingForm');
+  button.after(form);
+  form.classList.add('picked');
+  form.classList.remove('hidden');
+}
+
+function selectSensor(sensor, button) {
+  if (sensor.key === selectedSensor) return;
+  selectedSensor = sensor.key;
+  document.querySelectorAll('[data-sensor-index]').forEach(b => b.setAttribute('aria-pressed', String(b === button)));
+  const form = $('#mappingForm');
+  form.reset();
+  const { sensor_key: key, sensor_label: label, gear_id: gear, priority } = form.elements;
+  key.value = sensor.key;
+  const existing = mappingCache.find(m => m.sensor_key === sensor.key);
+  label.value = (existing ? existing.sensor_label : sensor.label) || '';
+  if (existing) {
+    priority.value = existing.priority;
+    if (gearCache.some(g => String(g.id) === String(existing.gear_id))) gear.value = existing.gear_id;
+  }
+  showMappingFormUnder(button);
+  gear.focus();
 }
 
 async function onSaveMapping(ev) {
   ev.preventDefault();
-  const fd = new FormData(ev.target);
-  const gearId = fd.get('gear_id');
-  const gear = gearCache.find(g => String(g.id) === String(gearId));
+  const form = ev.currentTarget;
+  const button = form.querySelector('[type="submit"]');
+  const token = pickerRequest;
+  const fd = new FormData(form);
+  const gear = gearCache.find(g => String(g.id) === fd.get('gear_id'));
   const payload = {
-    sensor_key: String(fd.get('sensor_key') || '').toLowerCase().trim(),
-    sensor_label: fd.get('sensor_label') || '',
-    gear_id: gearId,
+    sensor_key: fd.get('sensor_key').toLowerCase().trim(),
+    sensor_label: fd.get('sensor_label'),
+    gear_id: fd.get('gear_id'),
     gear_name: gear ? gear.name : '',
-    priority: parseInt(fd.get('priority') || '0', 10),
+    priority: Number(fd.get('priority')),
   };
   if (!payload.sensor_key || !payload.gear_id) return;
-  await api('/api/mappings', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  ev.target.reset();
-  document.querySelector('input[name="priority"]').value = '0';
-  loadMappings();
+  const newBike = payload.gear_name || payload.gear_id;
+  button.disabled = true;
+  try {
+    // Saving an existing key overwrites it, so check current data rather than the rendered table.
+    const existing = (await api('/api/mappings')).mappings.find(m => m.sensor_key === payload.sensor_key);
+    if (existing && !confirm(
+      `${payload.sensor_key} is already mapped. Replace that mapping?\n\n${existing.gear_name || existing.gear_id} → ${newBike}`
+    )) return;
+    await api('/api/mappings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    setMappingsStatus(`Saved ${payload.sensor_key} → ${newBike}.`, 'status-ok');
+    const formUnchanged = token === pickerRequest && (!inspection || selectedSensor === payload.sensor_key);
+    if (formUnchanged) {
+      form.reset();
+      selectedSensor = null;
+    }
+    await loadMappings();
+    if (!formUnchanged || token !== pickerRequest) return;
+    if (inspection) {
+      [...document.querySelectorAll('[data-sensor-index]')]
+        .find(row => inspection.sensors[row.dataset.sensorIndex].key === payload.sensor_key)?.focus();
+    } else {
+      form.elements.sensor_key.focus();
+    }
+  } catch (e) {
+    setMappingsStatus(`Could not save the mapping: ${e.message}`, 'status-error');
+  } finally {
+    button.disabled = false;
+  }
 }
 
 init().catch(e => {

@@ -7,7 +7,7 @@ async function processActivity(athleteId, activityId, { isFinalAttempt = true } 
   const stravaClient = dependencies.strava || strava;
   const syncService = dependencies.sync || sync;
   const activity = await stravaClient.getActivity(athleteId, activityId);
-  return syncService.processActivity(athleteId, activity, { force: true, retryNoMatch: !isFinalAttempt });
+  return syncService.processActivity(athleteId, activity, { retryNoMatch: !isFinalAttempt });
 }
 
 module.exports = { processActivity };

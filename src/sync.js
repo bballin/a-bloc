@@ -103,10 +103,12 @@ async function fetchOriginalFit(athleteId, activity, preferredSources = SOURCES,
 
 /**
  * Process a single Strava activity end-to-end: download FIT, parse, match, set gear.
+ * A match replaces any gear already on the activity (Strava usually assigns a
+ * default); without a match the activity is left untouched.
  * Returns a result object describing what happened. Logs to processed table.
  */
 async function processActivity(athleteId, activity, options = {}) {
-  const { dryRun = false, sources = SOURCES, force = false, retryNoMatch = false, providers } = options;
+  const { dryRun = false, sources = SOURCES, retryNoMatch = false, providers } = options;
   const result = {
     activityId: activity.id,
     activityName: activity.name,
@@ -114,16 +116,9 @@ async function processActivity(athleteId, activity, options = {}) {
     source: null,
     sensors: [],
     matched: null,
-    status: 'skipped',
+    status: null,
     message: '',
   };
-
-  if (!force && activity.gear_id) {
-    result.status = 'skipped';
-    result.message = `Already has gear (${activity.gear_id}).`;
-    logProcessed(athleteId, activity.id, null, [], null, 'skipped', result.message);
-    return result;
-  }
 
   let fetched;
   try {
@@ -189,12 +184,12 @@ function logProcessed(athleteId, activityId, fitFilename, sensors, match, status
   processed.record({ athleteId, activityId, fitFilename, sensors, match, status, message });
 }
 
-async function syncRecent(athleteId, { limit = 10, dryRun = false, sources = SOURCES, force = false } = {}) {
+async function syncRecent(athleteId, { limit = 10, dryRun = false, sources = SOURCES } = {}) {
   const activities = await strava.listRecentActivities(athleteId, Math.min(limit, 30), 1);
   const results = [];
   for (const a of activities.slice(0, limit)) {
     try {
-      const r = await processActivity(athleteId, a, { dryRun, sources, force });
+      const r = await processActivity(athleteId, a, { dryRun, sources });
       results.push(r);
     } catch (e) {
       results.push({

@@ -272,6 +272,11 @@ async function refreshEvents() {
   }
 }
 
+// Bike Fit's automation status shows this too.
+function reportSubscription(detail) {
+  document.dispatchEvent(new CustomEvent('abloc:subscription', { detail }));
+}
+
 async function loadSubscription() {
   const status = $('#subscriptionStatus');
   status.textContent = 'Checking...';
@@ -284,9 +289,11 @@ async function loadSubscription() {
     status.textContent = subscription ? 'Subscribed' : 'Not subscribed';
     status.title = subscription ? `Subscription ${subscription.id}` : '';
     status.className = subscription ? 'status-ok' : 'muted';
+    reportSubscription({ active: Boolean(subscription) });
   } catch (error) {
     status.textContent = error.message;
     status.className = 'status-error';
+    reportSubscription({ error: error.message });
   }
 }
 

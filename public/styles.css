@@ -221,32 +221,45 @@ input[type="file"] { padding: 6px; max-width: 100%; }
   .template-editor { grid-template-columns: 1fr; }
 }
 
+.bike-fit-intro > summary { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 4px 8px; }
+.bike-fit-intro > summary h2 { font-size: 20px; }
+.bike-fit-tagline { grid-column: 2; color: var(--muted); font-size: 14px; line-height: 1.5; }
+.bike-fit-about { margin: 12px 0 0 24px; max-width: 80ch; font-size: 14px; line-height: 1.5; }
+.bike-fit-about p { margin-bottom: 8px; }
+.bike-fit-about ol { margin: 0; padding-left: 20px; color: var(--muted); }
+.bike-fit-about li strong { color: var(--text); }
+.automation-status {
+  display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 0 0 16px; padding: 0 4px;
+  color: var(--muted); font-size: 13px;
+}
+.automation-status strong { color: var(--text); font-weight: 600; }
+
+.push-end { margin-left: auto; }
+.btn[aria-pressed="true"] { border-color: var(--accent); }
+.disclosure::after { content: " ▸"; }
+.disclosure[aria-expanded="true"]::after { content: " ▾"; }
+.sync-options { margin-top: 8px; padding: 10px; gap: 8px 20px; border: 1px solid var(--border); border-radius: 8px; }
+.card .card-status { margin: 8px 0 0; font-size: 13px; overflow-wrap: anywhere; }
+.card-status:empty { display: none; }
+.card p.status-error { color: var(--err); }
+.card p.status-ok { color: var(--ok); }
+.table-footer { text-align: center; margin-top: 12px; }
+
+#gearPanel .section-heading p { margin-bottom: 8px; font-size: 13px; }
+.mapping-panel { font-size: 13px; margin: 8px 0 12px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; }
+.mapping-step { margin-top: 12px; }
 .mapping-form {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 80px auto;
-  grid-template-areas:
-    "key key label label"
-    "gear gear priority save";
-  gap: 8px;
-  margin-bottom: 12px;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1.5fr) minmax(0, 1.5fr) 80px auto;
+  align-items: end; gap: 8px;
+  margin: 8px 0 12px;
 }
-.mapping-form > * { min-width: 0; }
-.mapping-form [name="sensor_key"] { grid-area: key; }
-.mapping-form [name="sensor_label"] { grid-area: label; }
-.mapping-form [name="gear_id"] { grid-area: gear; }
-.mapping-form [name="priority"] { grid-area: priority; }
-.mapping-form button { grid-area: save; }
-@media (min-width: 900px) {
-  .mapping-form {
-    grid-template-columns: minmax(0, 2fr) minmax(0, 1.5fr) minmax(0, 1.5fr) 80px auto;
-    grid-template-areas: "key label gear priority save";
-  }
-}
-@media (max-width: 700px) {
-  .mapping-form {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "key" "label" "gear" "priority" "save";
-  }
+.mapping-form.picked { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1.5fr) 80px auto; padding-left: 12px; }
+.mapping-form.picked .field-key { display: none; }
+.mapping-form label { display: flex; flex-direction: column; gap: 4px; min-width: 0; color: var(--muted); font-size: 12px; }
+.mapping-form :is(input, select) { width: 100%; min-width: 0; }
+@media (max-width: 800px) {
+  .mapping-form, .mapping-form.picked { grid-template-columns: minmax(0, 1fr); align-items: stretch; padding-left: 0; }
 }
 
 table {
@@ -288,18 +301,41 @@ tr:last-child td { border-bottom: none; }
   .compact-table th, .compact-table td { padding: 6px 4px; }
   .compact-table .table-actions, #mappingsTable td:last-child { white-space: normal; }
   #mappingsTable td select[name="edit_gear"] { min-width: 0; width: 100%; }
+  /* Stack each activity so its name and sync result get the full width. */
+  #activitiesTable, #activitiesTable tbody { display: block; }
+  #activitiesTable thead { display: none; }
+  #activitiesTable tr {
+    display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: "name name name" "when gear action";
+    padding: 6px 0; border-bottom: 1px solid var(--border);
+  }
+  #activitiesTable tr:last-child { border-bottom: 0; }
+  #activitiesTable tbody tr td:nth-child(n) { width: auto; min-width: 0; border: 0; overflow-wrap: anywhere; }
+  #activitiesTable td:nth-child(1) { grid-area: when; }
+  #activitiesTable td:nth-child(2) { grid-area: name; }
+  #activitiesTable td:nth-child(3) { grid-area: gear; }
+  #activitiesTable td:nth-child(4) { grid-area: action; }
+  #activitiesTable td[colspan] { grid-area: 1 / 1 / auto / -1; }
   .compact-table .table-actions .btn, #mappingsTable td:last-child .btn:not(.btn-icon) { display: block; width: 100%; margin-bottom: 4px; padding: 4px 8px; white-space: nowrap; }
 }
 
 .sensor-row {
-  display: flex; justify-content: space-between; align-items: center;
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 12px;
+  width: 100%; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer;
   padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px;
   margin: 6px 0; background: var(--card-2);
 }
+.sensor-row:hover, .sensor-row[aria-pressed="true"] { border-color: var(--accent); }
+.sensor-row:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 2px; }
+.sensor-name { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
 .sensor-row code { color: var(--accent-2); }
 
-.original-activities-actions { margin-top: 12px; }
-.original-activities-actions .muted { font-size: 13px; }
+.activity-result:not(:empty) { margin-top: 4px; }
+.result-ok { color: var(--ok); }
+.result-preview { color: var(--accent-2); }
+.result-warn { color: var(--warn); }
+.result-error { color: var(--err); }
+.result-detail { font-size: 12px; overflow-wrap: anywhere; }
 
 .status-light {
   display: inline-block; width: 10px; height: 10px; margin-right: 8px;
@@ -308,7 +344,7 @@ tr:last-child td { border-bottom: none; }
 .status-light.light-ok { background: var(--ok); }
 .status-light.light-err { background: var(--err); }
 .status-ok { color: var(--ok); }
-.status-error, .status-no_mapping, .status-no_activity { color: var(--err); }
+.status-error { color: var(--err); }
 
 .muted { color: var(--muted); }
 

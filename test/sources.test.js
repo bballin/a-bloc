@@ -262,10 +262,10 @@ test('webhook processing retries when no source has the activity yet, then recor
   const providers = { garmin: { isConfigured: () => true, fetch: async () => null } };
   const activity = { id: 99, start_date: START };
   await assert.rejects(
-    sync.processActivity(1, activity, { force: true, retryNoMatch: true, sources: ['garmin'], providers }),
+    sync.processActivity(1, activity, { retryNoMatch: true, sources: ['garmin'], providers }),
     error => error.retryable === true
   );
-  const result = await sync.processActivity(1, activity, { force: true, sources: ['garmin'], providers });
+  const result = await sync.processActivity(1, activity, { sources: ['garmin'], providers });
   assert.equal(result.status, 'no_fit');
 });
 

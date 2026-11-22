@@ -23,7 +23,8 @@ You can process activities in four ways:
   the next start. Gear and segment-count jobs run in separate lanes, so a
   slow FIT-file fetch never delays segment-count updates, which only need
   Strava.
-- **Manual sync or Tag button:** Run the same matching process on demand.
+- **Sync or Set bike button:** Run the same matching process on demand from
+  the **Bike Fit** page.
 
 ## Project layout
 
@@ -277,13 +278,20 @@ To configure a Strava web session:
    The cookie eventually expires and must be replaced when authentication
    errors occur.
 
-## Gear mappings and automatic updates
+## Bike Fit: gear mappings and updates
 
-Use the **Inspect** card to upload a FIT file and discover sensor keys, then
-map each key to a piece of Strava gear. If a Garmin, Wahoo, COROS or Hammerhead
-connection is configured, **Fetch recent activities** lists the 10 most recent
-activities across those sources so you can inspect an original FIT file without
-downloading it yourself. Keys have the form
+On the **Bike Fit** page, select **Add mapping** and choose where to find the
+sensor:
+
+- **Recent ride:** lists the 10 most recent activities across your Garmin,
+  Wahoo, COROS and Hammerhead connections, so you don't need to download a
+  FIT file yourself.
+- **Upload FIT:** reads the sensors from a file you provide.
+- **Enter key:** takes a sensor key you type.
+
+Select a sensor, then choose its bike and save. Saving a key that is already
+mapped asks before replacing it. Map sensors that stay on one bike; head units
+and heart rate straps usually move between bikes. Keys have the form
 `manufacturer:product_or_devicetype:antDeviceNumber`, normalized to lowercase.
 For example: `garmin:vector_3:12345`, `quarq:dzero:67890`, or
 `wahoo_fitness:tickr:0`.
@@ -295,8 +303,18 @@ priority. The sensor key stays fixed; **Cancel** discards unsaved changes.
 
 The **Gear updates** toggle under **Strava Webhook** in **Configure** is enabled by default to process
 new activities automatically; changes save immediately. You can disable it; explicit opt-outs are preserved.
-Webhook gear updates deliberately replace an activity's existing
-gear when a matching mapping is found.
+The status line on **Bike Fit** shows whether a file source, gear updates and
+the webhook subscription are set up.
+
+Automatic updates, **Sync** and **Set bike** all replace an activity's existing
+gear when a mapping matches, because Strava normally assigns default gear. This
+includes gear you changed by hand. Activities without a match or a FIT file
+keep their gear.
+
+**Sync** processes your latest 10 activities; use **Options** to choose up to
+30. It downloads a FIT file for each one, so it can take a few minutes. Turn on
+**Preview only** to see what Sync or a row's button would set without changing
+Strava.
 
 ## Segmentation
 
@@ -345,8 +363,8 @@ changes.
 Recent webhook activity updates automatically while the page is open, showing
 deliveries that are queued or being retried as well as finished results. Use
 **Refresh** to check and process your latest
-Strava activity on demand. The Strava webhook subscription can be created from either
-the Gear Selector or Activity Signature tab.
+Strava activity on demand. The Strava webhook subscription can be created from
+**Configure**.
 
 ## Data, deployment, and limitations
 

@@ -24,7 +24,7 @@
 
     <section id="mainSection" class="hidden">
       <nav class="tabs" aria-label="Application sections">
-        <button class="tab active" type="button" data-tab="gearPanel" aria-selected="true">Gear Selector</button>
+        <button class="tab active" type="button" data-tab="gearPanel" aria-selected="true">Bike Fit</button>
         <div class="tab-group" role="group" aria-labelledby="segmentTabGroupLabel">
           <span class="tab-group-label" id="segmentTabGroupLabel">Segments</span>
           <button class="tab" type="button" data-tab="segmentCountsPanel" aria-selected="false">Activity Signature</button>
@@ -50,56 +50,96 @@
       </nav>
 
       <section id="gearPanel" class="tab-panel">
+        <details id="bikeFitIntro" class="card bike-fit-intro" open>
+          <summary>
+            <h2>Bike Fit</h2>
+            <span class="bike-fit-tagline">Automatically set the bike on your Strava rides using the sensors that recorded them.</span>
+          </summary>
+          <div class="bike-fit-about">
+            <p>When a new ride arrives, A Bloc reads its original FIT file, looks for a sensor you've mapped, and sets that bike on the activity, replacing any bike already set. Rides without a matching sensor are left unchanged.</p>
+            <ol>
+              <li><strong>Connect</strong> a file source and turn on gear updates in <a href="#configurationPanel" data-open-config>Configure</a>.</li>
+              <li><strong>Map</strong> a sensor that stays on each bike, such as a power meter or speed sensor. Avoid head units and heart rate straps, which move between bikes.</li>
+              <li><strong>Check</strong> past rides with <em>Preview only</em>, then sync to apply.</li>
+            </ol>
+          </div>
+        </details>
+
+        <div id="automationStatus" class="automation-status hidden" role="status">
+          <span><span class="status-light" id="automationSourceLight" aria-hidden="true"></span>File source: <strong id="automationSourceText">Checking…</strong></span>
+          <span><span class="status-light" id="automationUpdatesLight" aria-hidden="true"></span>Gear updates: <strong id="automationUpdatesText">Checking…</strong></span>
+          <span><span class="status-light" id="automationWebhookLight" aria-hidden="true"></span>Webhook: <strong id="automationWebhookText">Checking…</strong></span>
+          <a href="#configurationPanel" data-open-config>Configure</a>
+        </div>
+
         <div class="card">
-          <h2>Sync Recent Activities (manual)</h2>
-          <p>One-shot version of the same logic the auto-monitor uses. Useful for backfilling or testing.</p>
-          <form id="syncForm" class="row" autocomplete="off">
-            <label>Limit <input type="number" name="limit" value="10" min="1" max="30" /></label>
-            <label><input type="checkbox" name="dryRun" /> Dry run</label>
-            <label><input type="checkbox" name="force" /> Re-tag even if gear already set</label>
-            <button class="btn primary" type="submit">Sync now</button>
-          </form>
-          <div id="syncResults"></div>
+          <div class="section-heading">
+            <div>
+              <h2>Sensor &rarr; Bike Mappings</h2>
+              <p>If several sensors match, the lowest priority number wins.</p>
+            </div>
+            <button class="btn primary" id="addMapping" type="button" aria-expanded="false" aria-controls="mappingPanel">+ Add mapping</button>
+          </div>
+
+          <div id="mappingPanel" class="mapping-panel hidden" role="region" aria-label="Add mapping">
+            <div class="row">
+              <span class="muted">Find sensor from:</span>
+              <button class="btn" type="button" data-mapping-source="recent" aria-pressed="false">Recent ride</button>
+              <button class="btn" type="button" data-mapping-source="upload" aria-pressed="false">Upload FIT</button>
+              <button class="btn" type="button" data-mapping-source="manual" aria-pressed="false">Enter key</button>
+              <button class="btn push-end" id="closeMappingPanel" type="button">Done</button>
+            </div>
+            <div id="pickRecent" class="mapping-step hidden">
+              <div id="originalActivities"></div>
+              <div id="originalSelected" class="row hidden">
+                <strong id="originalSelectedName"></strong>
+                <button class="btn btn-sm" id="changeOriginalActivity" type="button">Change</button>
+              </div>
+            </div>
+            <div id="pickUpload" class="mapping-step hidden">
+              <input type="file" id="inspectFile" accept=".fit" aria-label="FIT file" />
+            </div>
+            <div id="inspectResult" aria-live="polite"></div>
+            <div id="mappingFormHome">
+              <form id="mappingForm" class="mapping-form hidden" autocomplete="off">
+                <label class="field-key">Sensor key <input type="text" name="sensor_key" placeholder="manufacturer:product:number" autocomplete="off" required /></label>
+                <label>Bike <select name="gear_id" required></select></label>
+                <label>Label <input type="text" name="sensor_label" placeholder="optional" autocomplete="off" /></label>
+                <label>Priority <input type="number" name="priority" value="0" step="1" required /></label>
+                <button class="btn primary" type="submit">Save</button>
+              </form>
+            </div>
+          </div>
+
+          <p id="gearLoadError" class="status-error hidden" role="alert"></p>
+          <p id="mappingsStatus" class="card-status" role="status"></p>
+          <table id="mappingsTable" class="compact-table">
+            <thead><tr><th>Sensor</th><th>Bike</th><th>Priority</th><th></th></tr></thead>
+            <tbody></tbody>
+          </table>
         </div>
 
         <div class="card">
           <h2>Recent Strava Activities</h2>
-          <div class="row">
-            <button class="btn" id="refreshActivities" type="button">Refresh list</button>
-            <button class="btn" id="loadMoreActivities" type="button">Load More</button>
-          </div>
-          <table id="activitiesTable" class="compact-table">
-            <thead><tr><th>When</th><th>Name</th><th>Gear</th><th></th></tr></thead>
-            <tbody></tbody>
-          </table>
-        </div>
-
-        <div class="card">
-          <h2>Inspect a FIT File</h2>
-          <p>Drop a FIT file, or fetch one of your recent activities, to discover the sensors recorded in it. Use the sensor list below to build mappings to your Strava gear.</p>
-          <input type="file" id="inspectFile" accept=".fit" />
-          <div class="row original-activities-actions">
-            <button class="btn" id="fetchOriginalActivities" type="button">Fetch recent activities</button>
-            <span class="muted">Latest 10 from your connected Garmin, Wahoo, COROS or Hammerhead account.</span>
-          </div>
-          <div id="originalActivities"></div>
-          <div id="inspectResult"></div>
-        </div>
-
-        <div class="card">
-          <h2>Sensor &rarr; Gear Mappings</h2>
-          <p>Map a sensor (by key) to a piece of Strava gear. Lower priority number wins when multiple sensors match.</p>
-          <form id="mappingForm" class="mapping-form" autocomplete="off">
-            <input type="text" name="sensor_key" placeholder="sensor key (lowercase)" autocomplete="off" required />
-            <input type="text" name="sensor_label" placeholder="label (optional)" autocomplete="off" />
-            <select name="gear_id" required></select>
-            <input type="number" name="priority" placeholder="priority" value="0" />
-            <button class="btn primary" type="submit">Save mapping</button>
+          <form id="syncForm" autocomplete="off">
+            <div class="row">
+              <button class="btn primary" id="syncButton" type="submit">Sync latest 10</button>
+              <button class="btn disclosure" id="syncOptionsToggle" type="button" aria-expanded="false" aria-controls="syncOptions">Options</button>
+              <button class="btn push-end" id="refreshActivities" type="button">Refresh</button>
+            </div>
+            <div id="syncOptions" class="row sync-options hidden">
+              <label>Number of activities <input type="number" name="limit" value="10" min="1" max="30" step="1" required /></label>
+              <label><input type="checkbox" name="dryRun" /> Preview only (don't change Strava)</label>
+            </div>
           </form>
-          <table id="mappingsTable" class="compact-table">
-            <thead><tr><th>Sensor</th><th>Gear</th><th>Priority</th><th></th></tr></thead>
+          <p id="syncStatus" class="card-status" role="status"></p>
+          <table id="activitiesTable" class="compact-table">
+            <thead><tr><th>When</th><th>Name</th><th>Bike</th><th></th></tr></thead>
             <tbody></tbody>
           </table>
+          <div class="table-footer">
+            <button class="btn hidden" id="loadMoreActivities" type="button">Load more</button>
+          </div>
         </div>
       </section>
 
@@ -305,7 +345,7 @@
 
         <div class="card">
           <h2>Original Activity File</h2>
-          <p>Connect a source to retrieve original FIT files for your Strava activities. FIT files are required for Gear Selector to work properly. Credentials are stored encrypted in <code>data/app.db</code>.</p>
+          <p>Connect a source to retrieve original FIT files for your Strava activities. FIT files are required for Bike Fit to work properly. Credentials are stored encrypted in <code>data/app.db</code>.</p>
           <div class="original-file-options">
             <div>
               <h3><span class="status-light" id="garminLight" role="img"></span>Garmin Connect</h3>

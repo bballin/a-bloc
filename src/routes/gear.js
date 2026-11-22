@@ -22,7 +22,6 @@ const router = express.Router();
 function syncOptions(body = {}) {
   return {
     dryRun: !!body.dryRun,
-    force: !!body.force,
     sources: Array.isArray(body.sources) && body.sources.length ? body.sources : sync.SOURCES,
   };
 }
