@@ -138,6 +138,23 @@ test('Hammerhead uses the password grant, reads the user from the JWT and downlo
   assert.equal(JSON.parse(settings.get(11, 'hammerhead_token')).userId, '194067');
 });
 
+test('Hammerhead lists the newest activities when the API pages oldest-first', async () => {
+  const day = n => ({ id: `a${n}`, startTime: new Date(Date.UTC(2026, 0, n)).toISOString() });
+  const all = Array.from({ length: 25 }, (_, i) => day(i + 1)); // oldest first
+  const pages = [];
+  mockFetch([[/\/v1\/users\/194067\/activities\?/, url => {
+    const params = new URL(url).searchParams;
+    const page = Number(params.get('page'));
+    const perPage = Number(params.get('perPage'));
+    pages.push(page);
+    return json({ data: all.slice((page - 1) * perPage, page * perPage), totalItems: all.length, totalPages: Math.ceil(all.length / perPage) });
+  }]]);
+  const client = { athleteId: 11, token: { accessToken: 't', userId: '194067', expiresAt: Date.now() + 3600_000 } };
+  const list = await hammerhead.listActivities(client, { perPage: 10 });
+  assert.deepEqual(list.map(a => a.id), ['a25', 'a24', 'a23', 'a22', 'a21', 'a20', 'a19', 'a18', 'a17', 'a16']);
+  assert.deepEqual(pages, [1, 3, 2]);
+});
+
 test('Wahoo refreshes an expired token, matches a workout and downloads its summary FIT', async () => {
   settings.set(12, 'wahoo_access_token', 'old');
   settings.set(12, 'wahoo_refresh_token', 'refresh-1');

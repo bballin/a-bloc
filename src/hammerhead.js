@@ -90,13 +90,41 @@ async function request(client, apiPath, headers = {}) {
   return res;
 }
 
-async function listActivities(client, { perPage = 30 } = {}) {
-  const params = new URLSearchParams({ page: '1', perPage: String(perPage), orderBy: 'NEWEST' });
+async function fetchActivityPage(client, page, perPage) {
+  const params = new URLSearchParams({ page: String(page), perPage: String(perPage), orderBy: 'NEWEST' });
   const res = await request(client, `/users/${encodeURIComponent(client.token.userId)}/activities?${params}`);
   if (!res.ok) throw new Error(`Hammerhead activity list failed: HTTP ${res.status}`);
   const body = await res.json();
-  if (Array.isArray(body)) return body;
-  return body.data || body.activities || body.items || [];
+  if (Array.isArray(body)) return { items: body, totalPages: 1 };
+  const items = body.data || body.activities || body.items || [];
+  const totalItems = Number(body.totalItems ?? body.total);
+  const totalPages = Number(body.totalPages ?? body.pages)
+    || (totalItems > 0 ? Math.ceil(totalItems / perPage) : 1);
+  return { items, totalPages };
+}
+
+const startOrZero = activity => activityStartMs(activity) || 0;
+
+/**
+ * The `perPage` most recent activities, newest first. The dashboard API ignores
+ * `orderBy` and pages oldest-first, so when the first page is in ascending order
+ * the newest activities are read from the last page(s) instead.
+ */
+async function listActivities(client, { perPage = 30 } = {}) {
+  const first = await fetchActivityPage(client, 1, perPage);
+  let items = first.items;
+  const { totalPages } = first;
+  const ascending = items.length > 1 && startOrZero(items[0]) < startOrZero(items[items.length - 1]);
+  if (totalPages > 1 && ascending) {
+    const last = await fetchActivityPage(client, totalPages, perPage);
+    items = last.items;
+    if (items.length < perPage && totalPages > 2) {
+      items = (await fetchActivityPage(client, totalPages - 1, perPage)).items.concat(items);
+    } else if (items.length < perPage) {
+      items = first.items.concat(items);
+    }
+  }
+  return [...items].sort((a, b) => startOrZero(b) - startOrZero(a)).slice(0, perPage);
 }
 
 function activityStartMs(activity) {
