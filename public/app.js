@@ -823,7 +823,7 @@ async function loadActivities(reset = false) {
         <td class="nowrap"><div>${start.toLocaleDateString()}</div><div class="muted">${start.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</div></td>
         <td><a href="https://www.strava.com/activities/${a.id}" target="_blank" rel="noreferrer">${escapeHtml(a.name)}</a>${type ? `<div class="muted">${escapeHtml(type)}</div>` : ''}<div class="activity-result" aria-live="polite"></div></td>
         <td class="activity-gear">${a.gear_id ? escapeHtml(gearName(a.gear_id)) : '<span class="muted">none</span>'}</td>
-        <td class="table-actions"><button class="btn btn-sm" type="button" data-process="${a.id}">Set bike</button></td>
+        <td class="table-actions">${a.is_cycling === false ? '' : `<button class="btn btn-sm" type="button" data-process="${a.id}">Set bike</button>`}</td>
       </tr>
     `;
     }).join('');
@@ -873,6 +873,7 @@ function describeResult({ status, matched, source, message }) {
     case 'ok': return { tone: 'ok', text: `✓ Set to ${bike}${via}` };
     case 'dry_run': return { tone: 'preview', text: `→ Would set to ${bike}${via}` };
     case 'no_mapping': return { tone: 'warn', text: '! No mapped sensor found, bike unchanged' };
+    case 'not_cycling': return { tone: 'skip', text: 'Skipped, not a ride' };
     case 'no_fit': return { tone: 'warn', text: '! No FIT file found, bike unchanged', detail: message };
     case 'parse_error': return { tone: 'error', text: '! Could not read the FIT file, bike unchanged', detail: message };
     default: return { tone: 'error', text: '! Could not process this activity', detail: message };
@@ -965,6 +966,7 @@ function summarizeSync(results, dryRun) {
     [count('no_mapping'), 'without a mapped sensor'],
     [count('no_fit'), 'without a FIT file'],
     [count('parse_error', 'error'), 'failed'],
+    [count('not_cycling'), 'skipped (not rides)'],
   ].filter(([total]) => total).map(([total, label]) => `${total} ${label}`);
   return `${dryRun ? 'Preview finished, nothing changed' : 'Sync finished'}: ${parts.join(', ')}.`;
 }

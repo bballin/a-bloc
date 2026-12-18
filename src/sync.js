@@ -22,6 +22,18 @@ const DEVICE_HINTS = {
   coros: /coros/i,
 };
 
+// Strava sport types (and legacy types) that can carry a bike; everything else is skipped.
+const CYCLING_TYPES = new Set([
+  'Ride', 'MountainBikeRide', 'GravelRide', 'EBikeRide', 'EMountainBikeRide',
+  'VirtualRide', 'Velomobile', 'Handcycle',
+]);
+
+// An activity without any type is processed, so nothing is skipped on missing data.
+function isCycling(activity) {
+  const type = activity.sport_type || activity.type;
+  return !type || CYCLING_TYPES.has(type);
+}
+
 // fetch() resolves to { fitPath, cleanup } or null when the source has no matching activity.
 const PROVIDERS = {
   garmin: {
@@ -120,6 +132,12 @@ async function processActivity(athleteId, activity, options = {}) {
     message: '',
   };
 
+  if (!isCycling(activity)) {
+    result.status = 'not_cycling';
+    result.message = `Skipped: ${activity.sport_type || activity.type} is not a cycling activity.`;
+    return result;
+  }
+
   let fetched;
   try {
     fetched = await fetchOriginalFit(athleteId, activity, sources, providers ? { providers } : undefined);
@@ -203,4 +221,4 @@ async function syncRecent(athleteId, { limit = 10, dryRun = false, sources = SOU
   return results;
 }
 
-module.exports = { SOURCES, processActivity, syncRecent, fetchOriginalFit, orderSources };
+module.exports = { SOURCES, isCycling, processActivity, syncRecent, fetchOriginalFit, orderSources };

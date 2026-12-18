@@ -239,6 +239,7 @@ router.get('/api/activities', requireAuth, async (req, res) => {
         name: a.name,
         type: a.type,
         sport_type: a.sport_type,
+        is_cycling: sync.isCycling(a),
         start_date: a.start_date,
         distance: a.distance,
         gear_id: a.gear_id,
