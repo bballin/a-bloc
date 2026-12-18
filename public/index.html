@@ -120,7 +120,7 @@
         </div>
 
         <div class="card">
-          <h2>Recent Strava Activities</h2>
+          <h2>Recent Strava Ride Activities</h2>
           <form id="syncForm" autocomplete="off">
             <div class="row">
               <button class="btn primary" id="syncButton" type="submit">Sync latest 10</button>
@@ -128,7 +128,7 @@
               <button class="btn push-end" id="refreshActivities" type="button">Refresh</button>
             </div>
             <div id="syncOptions" class="row sync-options hidden">
-              <label>Number of activities <input type="number" name="limit" value="10" min="1" max="30" step="1" required /></label>
+              <label>Number of rides <input type="number" name="limit" value="10" min="1" max="30" step="1" required /></label>
               <label><input type="checkbox" name="dryRun" /> Preview only (don't change Strava)</label>
             </div>
           </form>

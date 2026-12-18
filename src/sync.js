@@ -202,10 +202,24 @@ function logProcessed(athleteId, activityId, fitFilename, sensors, match, status
   processed.record({ athleteId, activityId, fitFilename, sensors, match, status, message });
 }
 
+// Strava has no sport filter, so page back through activities until `limit` rides are found.
+const RIDE_SCAN_PAGE_SIZE = 50;
+const RIDE_SCAN_MAX_PAGES = 10;
+
+async function listRecentRides(athleteId, limit, { pageSize = RIDE_SCAN_PAGE_SIZE, maxPages = RIDE_SCAN_MAX_PAGES } = {}) {
+  const rides = [];
+  for (let page = 1; page <= maxPages && rides.length < limit; page++) {
+    const activities = await strava.listRecentActivities(athleteId, pageSize, page);
+    rides.push(...activities.filter(isCycling));
+    if (activities.length < pageSize) break;
+  }
+  return rides.slice(0, limit);
+}
+
 async function syncRecent(athleteId, { limit = 10, dryRun = false, sources = SOURCES } = {}) {
-  const activities = await strava.listRecentActivities(athleteId, Math.min(limit, 30), 1);
+  const activities = await listRecentRides(athleteId, Math.min(limit, 30));
   const results = [];
-  for (const a of activities.slice(0, limit)) {
+  for (const a of activities) {
     try {
       const r = await processActivity(athleteId, a, { dryRun, sources });
       results.push(r);
@@ -221,4 +235,4 @@ async function syncRecent(athleteId, { limit = 10, dryRun = false, sources = SOU
   return results;
 }
 
-module.exports = { SOURCES, isCycling, processActivity, syncRecent, fetchOriginalFit, orderSources };
+module.exports = { SOURCES, isCycling, listRecentRides, processActivity, syncRecent, fetchOriginalFit, orderSources };

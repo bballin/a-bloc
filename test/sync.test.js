@@ -57,3 +57,20 @@ test('cycling sport types are processed', async () => {
     assert.equal((await run(1, { dryRun: true }, sport_type)).status, 'dry_run');
   }
 });
+
+test('recent rides page back past non-cycling activities', async () => {
+  const strava = require('../src/strava');
+  const pages = [
+    [{ id: 1, sport_type: 'Run' }, { id: 2, sport_type: 'Ride' }],
+    [{ id: 3, sport_type: 'Hike' }, { id: 4, sport_type: 'GravelRide' }],
+    [{ id: 5, sport_type: 'Ride' }],
+  ];
+  const list = mock.method(strava, 'listRecentActivities', async (athleteId, perPage, page) => pages[page - 1] || []);
+  try {
+    const rides = await sync.listRecentRides(1, 2, { pageSize: 2 });
+    assert.deepEqual(rides.map(a => a.id), [2, 4]);
+    assert.equal(list.mock.callCount(), 2);
+  } finally {
+    list.mock.restore();
+  }
+});

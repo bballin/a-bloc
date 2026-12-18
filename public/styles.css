@@ -334,7 +334,6 @@ tr:last-child td { border-bottom: none; }
 .result-ok { color: var(--ok); }
 .result-preview { color: var(--accent-2); }
 .result-warn { color: var(--warn); }
-.result-skip { color: var(--muted); }
 .result-error { color: var(--err); }
 .result-detail { font-size: 12px; overflow-wrap: anywhere; }
 

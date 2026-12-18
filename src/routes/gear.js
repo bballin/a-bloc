@@ -226,20 +226,23 @@ router.post('/api/activities/:id/process', requireAuth, async (req, res) => {
   }
 });
 
+const ACTIVITY_PAGE_SIZE = 30;
+
 router.get('/api/activities', requireAuth, async (req, res) => {
   const pageValue = req.query.page === undefined ? '1' : String(req.query.page);
   if (!/^[1-9]\d*$/.test(pageValue) || !Number.isSafeInteger(Number(pageValue))) {
     return res.status(400).json({ error: 'page must be a positive integer' });
   }
   try {
-    const list = await strava.listRecentActivities(req.session.athleteId, 10, Number(pageValue));
+    // Pages are of all activities; only rides are returned, so a page can hold fewer than 10.
+    const list = await strava.listRecentActivities(req.session.athleteId, ACTIVITY_PAGE_SIZE, Number(pageValue));
     res.json({
-      activities: list.map(a => ({
+      hasMore: list.length === ACTIVITY_PAGE_SIZE,
+      activities: list.filter(sync.isCycling).map(a => ({
         id: a.id,
         name: a.name,
         type: a.type,
         sport_type: a.sport_type,
-        is_cycling: sync.isCycling(a),
         start_date: a.start_date,
         distance: a.distance,
         gear_id: a.gear_id,

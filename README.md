@@ -311,8 +311,10 @@ gear when a mapping matches, because Strava normally assigns default gear. This
 includes gear you changed by hand. Activities without a match or a FIT file
 keep their gear.
 
-**Sync** processes your latest 10 activities; use **Options** to choose up to
-30. It downloads a FIT file for each one, so it can take a few minutes. Turn on
+**Recent Strava Ride Activities** lists only cycling activities (rides, gravel,
+mountain bike, e-bike and virtual rides); runs, hikes, workouts and other sports
+are skipped everywhere, including by the webhook. **Sync** processes your latest
+10 rides; use **Options** to choose up to 30. It downloads a FIT file for each one, so it can take a few minutes. Turn on
 **Preview only** to see what Sync or a row's button would set without changing
 Strava.
 

@@ -19,6 +19,7 @@ let importedSegments = [];
 let localSegments = [];
 let localSegmentsSort = { key: 'name', direction: 1 };
 let activityPage = 0;
+let activitiesHaveMore = false;
 let activitiesLoading = false;
 let garminLoginDisabledUntil = null;
 let garminPauseTimer = null;
@@ -811,7 +812,7 @@ async function loadActivities(reset = false) {
     loadMoreButton.textContent = 'Loading…';
   }
   try {
-    const { activities } = await api(`/api/activities?page=${page}`);
+    const { activities, hasMore } = await api(`/api/activities?page=${page}`);
     if (reset) tbody.replaceChildren();
     // A new upload shifts Strava's pages, so the next page can repeat a row.
     const added = activities.filter(a => !activityRow(a.id));
@@ -823,20 +824,20 @@ async function loadActivities(reset = false) {
         <td class="nowrap"><div>${start.toLocaleDateString()}</div><div class="muted">${start.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</div></td>
         <td><a href="https://www.strava.com/activities/${a.id}" target="_blank" rel="noreferrer">${escapeHtml(a.name)}</a>${type ? `<div class="muted">${escapeHtml(type)}</div>` : ''}<div class="activity-result" aria-live="polite"></div></td>
         <td class="activity-gear">${a.gear_id ? escapeHtml(gearName(a.gear_id)) : '<span class="muted">none</span>'}</td>
-        <td class="table-actions">${a.is_cycling === false ? '' : `<button class="btn btn-sm" type="button" data-process="${a.id}">Set bike</button>`}</td>
+        <td class="table-actions"><button class="btn btn-sm" type="button" data-process="${a.id}">Set bike</button></td>
       </tr>
     `;
     }).join('');
     tbody.insertAdjacentHTML('beforeend', rows);
-    if (!activities.length) {
+    activityPage = page;
+    if (!hasMore && !added.length) {
       const cell = tbody.insertRow().insertCell();
       cell.colSpan = 4;
       cell.className = 'muted';
-      cell.textContent = reset ? 'No recent activities.' : 'No more recent activities.';
-    } else {
-      activityPage = page;
+      cell.textContent = reset ? 'No recent rides.' : 'No more recent rides.';
     }
-    loadMoreButton.classList.toggle('hidden', activities.length < 10);
+    activitiesHaveMore = hasMore;
+    loadMoreButton.classList.toggle('hidden', !hasMore);
     added.forEach(a => showActivityResult(a.id));
     tbody.querySelectorAll('button[data-process]').forEach(button => {
       button.onclick = () => onProcessActivity(button.dataset.process);
@@ -873,7 +874,6 @@ function describeResult({ status, matched, source, message }) {
     case 'ok': return { tone: 'ok', text: `✓ Set to ${bike}${via}` };
     case 'dry_run': return { tone: 'preview', text: `→ Would set to ${bike}${via}` };
     case 'no_mapping': return { tone: 'warn', text: '! No mapped sensor found, bike unchanged' };
-    case 'not_cycling': return { tone: 'skip', text: 'Skipped, not a ride' };
     case 'no_fit': return { tone: 'warn', text: '! No FIT file found, bike unchanged', detail: message };
     case 'parse_error': return { tone: 'error', text: '! Could not read the FIT file, bike unchanged', detail: message };
     default: return { tone: 'error', text: '! Could not process this activity', detail: message };
@@ -926,7 +926,7 @@ async function onSync(ev) {
   syncing = true;
   updateActivityControls();
   status.className = 'card-status muted';
-  status.textContent = `Checking the FIT files for your latest ${options.limit} activities. This can take a few minutes…`;
+  status.textContent = `Checking the FIT files for your latest ${options.limit} rides. This can take a few minutes…`;
   try {
     const { results } = await api('/api/sync', {
       method: 'POST',
@@ -945,12 +945,12 @@ async function onSync(ev) {
   }
 }
 
-// Sync handles up to 30 activities and the list pages by 10, so load until every result has a row.
+// Sync can reach rides past the first page of the list, so load until every result has a row.
 async function showSyncedActivities(results) {
   const missing = () => results.some(result => !activityRow(result.activityId));
   if (!missing()) return;
   await loadActivities(true);
-  while (missing() && activityPage) {
+  while (missing() && activityPage && activitiesHaveMore) {
     const previousPage = activityPage;
     await loadActivities();
     if (activityPage === previousPage) break;
@@ -958,7 +958,7 @@ async function showSyncedActivities(results) {
 }
 
 function summarizeSync(results, dryRun) {
-  if (!results.length) return 'No activities to sync.';
+  if (!results.length) return 'No rides to sync.';
   const count = (...statuses) => results.filter(result => statuses.includes(result.status)).length;
   const parts = [
     [count('ok'), 'set'],
@@ -966,7 +966,6 @@ function summarizeSync(results, dryRun) {
     [count('no_mapping'), 'without a mapped sensor'],
     [count('no_fit'), 'without a FIT file'],
     [count('parse_error', 'error'), 'failed'],
-    [count('not_cycling'), 'skipped (not rides)'],
   ].filter(([total]) => total).map(([total, label]) => `${total} ${label}`);
   return `${dryRun ? 'Preview finished, nothing changed' : 'Sync finished'}: ${parts.join(', ')}.`;
 }
